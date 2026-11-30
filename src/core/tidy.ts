@@ -263,7 +263,7 @@ const PLACEHOLDER = /^(untitled|no title|title|unknown)$/i;
  * likely), entries with nothing to open, files gone from storage (when `files`
  * lists what storage holds), missing or odd details, and clashing keys.
  */
-export function scanLibrary(papers: Paper[], files: Set<string> | null, now = new Date()): Scan {
+export function scanLibrary(papers: Paper[], files: Set<string> | null, now = new Date(), known?: { at: string; filesChecked: boolean; missing: { id: string; path: string }[] }): Scan {
   const live = papers.filter((p) => !p.trashed);
   const issues: Issue[] = [];
   const add = (kind: IssueKind, paper: Paper, detail?: string) => issues.push({ kind, paper, detail });
@@ -271,6 +271,8 @@ export function scanLibrary(papers: Paper[], files: Set<string> | null, now = ne
   for (const p of live) keys.set(p.key, [...(keys.get(p.key) ?? []), p]);
   for (const p of live) {
     if (files) for (const f of filesOf(p)) if (!files.has(f)) add("missing-file", p, f);
+    // A saved scan's missing files, for those the paper still points at.
+    if (!files && known) for (const m of known.missing) if (m.id === p.id && filesOf(p).includes(m.path)) add("missing-file", p, m.path);
     if (!p.doi?.trim() && !p.arxiv?.trim() && !p.url?.trim() && !p.file?.trim() && !filesOf(p).length) add("no-source", p);
     if ((keys.get(p.key)?.length ?? 0) > 1) add("key-clash", p, p.key);
     if (!p.title?.trim() || PLACEHOLDER.test(p.title.trim())) add("no-title", p);
@@ -283,7 +285,7 @@ export function scanLibrary(papers: Paper[], files: Set<string> | null, now = ne
     if (arxiv && !ARXIV.test(arxiv)) add("bad-arxiv", p, p.arxiv);
   }
   const duplicates = findDuplicates(papers);
-  return { at: now.toISOString(), papers: live.length, duplicates, likely: findLikelyDuplicates(papers, duplicates), issues, filesChecked: Boolean(files) };
+  return { at: known?.at ?? now.toISOString(), papers: live.length, duplicates, likely: findLikelyDuplicates(papers, duplicates), issues, filesChecked: Boolean(files) || Boolean(known?.filesChecked) };
 }
 
 export interface Published {

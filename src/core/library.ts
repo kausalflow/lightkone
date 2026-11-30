@@ -8,6 +8,7 @@ import { mergeLibraries } from "./merge";
 //   lightkone/library.bib   written on every save, ready for LaTeX and Overleaf (trash left out)
 //   papers/<AUTHOR>/...      PDFs, named the way Paperpile names them (core/filing.ts)
 //   lightkone/annotations/<id>.json  highlights and notes (core/annotations.ts)
+//   lightkone/health.json    Library health's last scan and published-versions check (core/scanstore.ts)
 export const LIBRARY_PATH = "lightkone/library.json";
 export const BIB_PATH = "lightkone/library.bib";
 
