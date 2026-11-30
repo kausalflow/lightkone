@@ -49,6 +49,7 @@ import { githubStorage } from "./plugins/storage-github";
 import { crossref, doiOf as doiIn } from "./plugins/lookup";
 import { aliasIds, filesOf, findPublished, mergeInto, mergedMark, pickKeeper, type Picks, type Published } from "./core/tidy";
 import { LibraryScan, type Undo } from "./LibraryHealth";
+import { loadHealth, publishedFromSaved, publishedToSaved, saveHealth, type SavedScan } from "./core/scanstore";
 import { HEALTH_LABEL, SEVERITY, checkHealth, checkable, due, worst, type Health, type Notice } from "./core/health";
 import { annotationsPath, serializeAnnotations } from "./core/annotations";
 import { Icon, type IconName } from "./icons";
@@ -1592,6 +1593,7 @@ export function App() {
           version={version}
           readOnly={readOnly}
           listFiles={() => listStoredFiles(storage)}
+          storage={storage}
           onMerge={(keep, others, picks) => mergePapers(storage, keep, others, picks, scheduleSave)}
           onMergeAll={async (groups) => {
             const undos: Undo[] = [];
@@ -2191,23 +2193,49 @@ function TidyPanel(props: {
   onHealth(found: Map<string, Health>): void;
   onOpen(paperId: string): void;
   onClose(): void;
+  /** Library health's saved results, kept in the library's storage. */
+  storage: StorageAdapter;
 }) {
   const preprints = props.papers.filter((p) => !p.trashed && p.arxiv && (!p.doi || /^10\.48550\//i.test(p.doi))).length;
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const [published, setPublished] = useState<Published[] | null>(null);
+  const [checkedAt, setCheckedAt] = useState<{ at: string; checked: number } | null>(null);
+  const [savedScan, setSavedScan] = useState<SavedScan | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(0);
+
+  // The last scan and published-versions check, as saved with the library.
+  useEffect(() => {
+    loadHealth(props.storage).then((h) => {
+      setSavedScan(h.scan ?? null);
+      if (h.published) {
+        setCheckedAt({ at: h.published.at, checked: h.published.checked });
+        setPublished((now) => now ?? publishedFromSaved(h.published!, props.papers));
+      }
+    });
+  }, []);
+  const keep = (part: Parameters<typeof saveHealth>[1]) => {
+    if (!props.readOnly) saveHealth(props.storage, part).catch(() => {});
+  };
+
   function update(items: Published[]) {
     props.onUpdate(items);
     setUpdated(updated + items.length);
-    setPublished(published!.filter((x) => !items.includes(x)));
+    const left = published!.filter((x) => !items.includes(x));
+    setPublished(left);
+    if (checkedAt) keep({ published: publishedToSaved(left, checkedAt.checked, checkedAt.at) });
   }
 
   async function check() {
     setError(null);
+    setUpdated(0);
     setProgress([0, preprints]);
     try {
-      setPublished(await findPublished(props.papers, crossref, (d, n) => setProgress([d, n])));
+      const found = await findPublished(props.papers, crossref, (d, n) => setProgress([d, n]));
+      const saved = publishedToSaved(found, preprints);
+      setPublished(found);
+      setCheckedAt({ at: saved.at, checked: saved.checked });
+      keep({ published: saved });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -2236,6 +2264,8 @@ function TidyPanel(props: {
           onDistinct={props.onDistinct}
           onForgetFile={props.onForgetFile}
           onOpen={props.onOpen}
+          saved={savedScan}
+          onSaved={(scan) => keep({ scan })}
         />
 
         <h3>Published versions</h3>
@@ -2243,10 +2273,11 @@ function TidyPanel(props: {
           {preprints
             ? `${preprints} arXiv preprint${preprints > 1 ? "s" : ""} without a journal DOI. Lightkone can look up which have been published (arXiv and Semantic Scholar, then Crossref) and add the journal, DOI, volume and pages. Citation keys stay the same.`
             : published ? "" : "No arXiv preprints without a journal DOI."}
+          {checkedAt && ` Last checked ${fmtWhen(checkedAt.at)} (${checkedAt.checked} preprint${checkedAt.checked === 1 ? "" : "s"}).`}
         </p>
-        {preprints > 0 && !published && (
-          <button class="primary" disabled={!!progress} onClick={check}>
-            {progress ? `Checking ${progress[0]} of ${progress[1]}…` : `Check ${preprints} preprint${preprints > 1 ? "s" : ""}`}
+        {preprints > 0 && (
+          <button class={published ? "" : "primary"} disabled={!!progress} onClick={check}>
+            {progress ? `Checking ${progress[0]} of ${progress[1]}…` : `Check ${preprints} preprint${preprints > 1 ? "s" : ""}${published ? " again" : ""}`}
           </button>
         )}
         {error && <p class="message">{error}</p>}
@@ -2284,6 +2315,7 @@ function TidyPanel(props: {
   );
 }
 
+const fmtWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const fmtDate = (d?: string) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
 
 /** The most serious notice on a paper, as a chip in the list. Addenda are left to the details. */

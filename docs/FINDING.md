@@ -287,7 +287,11 @@ papers** makes it steadier.
     that doesn't look like one.
 
   Tap a count at the top to jump to its list; **Open** shows the paper.
-  Nothing changes until you choose to.
+  Nothing changes until you choose to. The last scan is kept with the
+  library (`lightkone/health.json`), so the page shows it, with when it
+  ran, on every device until you scan again. Duplicates and missing details
+  are worked out afresh from the library each time the page opens; files
+  missing from storage are as the last scan found them.
 - **Merging duplicates**: **Merge…** on a group shows its copies. Pick the
   copy to keep (it keeps its id, so its PDF, highlights and chats stay put)
   and, where the copies disagree on title, authors, year, venue, DOI, arXiv
@@ -304,7 +308,7 @@ papers** makes it steadier.
   else the oldest).
 - **Published versions**, also on Library health, finds arXiv preprints that
   have since been published and fills in the journal, DOI, volume and pages,
-  keeping citation keys.
+  keeping citation keys. What it found, and when it checked, is kept the same way.
 - **Paper health** marks a paper that has been retracted, corrected (an
   erratum or corrigendum), given an expression of concern, or withdrawn on
   arXiv. The notices come from Crossref, which carries both publishers'

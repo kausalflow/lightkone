@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { aliasIds, choicesFor, findDuplicates, findLikelyDuplicates, findPublished, mergedMark, mergeInto, pickKeeper, scanLibrary } from "../src/core/tidy";
 import { mergeLibraries } from "../src/core/merge";
+import { loadHealth, publishedFromSaved, publishedToSaved, saveHealth, SCAN_PATH, toSaved } from "../src/core/scanstore";
+import type { StorageAdapter } from "../src/core/types";
 import type { Paper } from "../src/core/types";
 import { handle } from "../functions/api/published";
 
@@ -127,6 +129,47 @@ describe("library health", () => {
     expect(scan.filesChecked).toBe(true);
     // Without a listing of storage, files are not judged.
     expect(scanLibrary([gone], null, now).issues).toEqual([]);
+  });
+});
+
+describe("saved library health", () => {
+  const memory = (): StorageAdapter & { files: Map<string, string> } => {
+    const files = new Map<string, string>();
+    return {
+      files,
+      read: async (p) => (files.has(p) ? new TextEncoder().encode(files.get(p)!) : null),
+      write: async (p, d) => void files.set(p, typeof d === "string" ? d : new TextDecoder().decode(d)),
+      list: async (pre) => [...files.keys()].filter((k) => k.startsWith(pre)),
+    };
+  };
+
+  it("keeps the scan time and missing files, and redoes the rest from the library", async () => {
+    const gone = paper({ title: "A paper whose PDF went missing", year: 2019, pdf: "papers/gone.pdf", key: "G" });
+    const fixed = paper({ title: "A paper whose PDF came back", year: 2019, pdf: "papers/back.pdf", key: "F" });
+    const scan = scanLibrary([gone, fixed], new Set(), new Date("2026-11-30T12:00:00Z"));
+    const store = memory();
+    await saveHealth(store, { scan: toSaved(scan) });
+    await saveHealth(store, { published: publishedToSaved([], 3, "2026-11-29T00:00:00Z") });
+    const h = await loadHealth(store);
+    expect(store.files.has(SCAN_PATH)).toBe(true);
+    expect(h.scan!.missing).toEqual([{ id: gone.id, path: "papers/gone.pdf" }, { id: fixed.id, path: "papers/back.pdf" }]);
+    expect(h.published!.checked).toBe(3);
+    // Later the second paper's file was forgotten, and a duplicate appeared: no rescan needed to see either.
+    const later = { ...fixed, pdf: undefined, doi: "10.1/x" };
+    const twin = paper({ title: gone.title, year: 2019, key: "G2", url: "https://example.org" });
+    const again = scanLibrary([gone, later, twin], null, new Date(), h.scan!);
+    expect(again.at).toBe("2026-11-30T12:00:00.000Z");
+    expect(again.filesChecked).toBe(true);
+    expect(again.issues.filter((i) => i.kind === "missing-file").map((i) => i.paper.id)).toEqual([gone.id]);
+    expect(again.duplicates.map((g) => g.map((p) => p.id))).toEqual([[gone.id, twin.id]]);
+  });
+
+  it("drops saved published versions already taken or trashed", () => {
+    const a = paper({ title: "A", arxiv: "1512.03385" });
+    const b = paper({ title: "B", arxiv: "1207.0580", doi: "10.1000/B" });
+    const c = paper({ title: "C", arxiv: "1706.03762", trashed: "2026-11-30T00:00:00Z" });
+    const saved = { at: "x", checked: 3, found: [{ id: a.id, patch: { doi: "10.1000/a" } }, { id: b.id, patch: { doi: "10.1000/b" } }, { id: c.id, patch: { doi: "10.1000/c" } }] };
+    expect(publishedFromSaved(saved, [a, b, c]).map((x) => x.paper.id)).toEqual([a.id]);
   });
 });
 

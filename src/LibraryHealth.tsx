@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Paper } from "./core/types";
 import { ISSUES, choicesFor, mergeInto, pickKeeper, scanLibrary, type Choosable, type Issue, type IssueKind, type Picks, type Scan } from "./core/tidy";
 import { Icon } from "./icons";
+import { toSaved, type SavedScan } from "./core/scanstore";
 
 // Library health's scan: one button looks over every paper for duplicates
 // (sure and likely), entries with nothing to open, files gone from storage,
@@ -49,8 +50,11 @@ function showValue(field: Choosable, v: unknown): string {
   return field === "abstract" && s.length > 220 ? `${s.slice(0, 220)}…` : s;
 }
 
-/** The last scan, so closing the page to open a paper and coming back keeps the results. */
-let last: { files: Set<string> | null; error: string | null } | null = null;
+/** The last scan on this visit, so closing the page to open a paper and coming back keeps what storage listed. */
+let last: { files: Set<string> | null; error: string | null; at: string } | null = null;
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function LibraryScan(props: {
   papers: Paper[];
@@ -63,8 +67,13 @@ export function LibraryScan(props: {
   onDistinct(group: Paper[]): Undo;
   onForgetFile(paper: Paper, path: string): void;
   onOpen(paperId: string): void;
+  /** The scan saved with the library, once read; null when there is none. */
+  saved: SavedScan | null | undefined;
+  onSaved(s: SavedScan): void;
 }) {
-  const [scan, setScan] = useState<Scan | null>(() => (last ? scanLibrary(props.papers, last.files) : null));
+  // The checks on the library itself are redone at once; files missing from storage come from the listing, or from the saved scan.
+  const look = (files: Set<string> | null, known: SavedScan | null, at: string) => ({ ...scanLibrary(props.papers, files, new Date(), files ? undefined : known ?? undefined), at });
+  const [scan, setScan] = useState<Scan | null>(() => (last ? look(last.files, null, last.at) : props.saved ? look(null, props.saved, props.saved.at) : null));
   const [files, setFiles] = useState<Set<string> | null>(last?.files ?? null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(last?.error ?? null);
@@ -72,9 +81,14 @@ export function LibraryScan(props: {
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<{ text: string; run: Undo } | null>(null);
 
-  // A merge or edit changes the library: look again, with the files already listed.
+  // The saved scan arrives after the page opens.
   useEffect(() => {
-    if (scan) setScan(scanLibrary(props.papers, files));
+    if (!scan && props.saved) setScan(look(null, props.saved, props.saved.at));
+  }, [props.saved]);
+
+  // A merge or edit changes the library: look again, with the files already listed (or as last saved).
+  useEffect(() => {
+    if (scan) setScan(look(files, props.saved ?? null, scan.at));
   }, [props.version]);
 
   async function run() {
@@ -88,10 +102,12 @@ export function LibraryScan(props: {
       failed = `Could not list the files in storage, so missing files were not checked: ${(e as Error).message}`;
     }
     setError(failed);
-    last = { files: listed, error: failed };
+    const result = scanLibrary(props.papers, listed);
+    last = { files: listed, error: failed, at: result.at };
     setFiles(listed);
-    setScan(scanLibrary(props.papers, listed));
+    setScan(result);
     setScanning(false);
+    props.onSaved(toSaved(result));
   }
 
   function done(text: string, u: Undo) {
@@ -136,7 +152,7 @@ export function LibraryScan(props: {
         </button>
         {scan && (
           <span class="muted small">
-            {scan.papers} papers · {new Date(scan.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+            Last scanned {when(scan.at)}
             {!scan.filesChecked && " · files not checked"}
           </span>
         )}
